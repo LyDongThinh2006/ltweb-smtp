@@ -1,151 +1,76 @@
 package dao;
 
-import data.ConnectionPool;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityTransaction;
+import jakarta.persistence.PersistenceException;
 import model.User;
+import org.hibernate.exception.ConstraintViolationException;
 import util.DBUtil;
 
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
+import java.util.function.ToIntFunction;
 
 public class UserDB {
     public static int insert(User user) {
-        String query
-                = "INSERT INTO email_subscribers (EMAIL, FIRSTNAME, LASTNAME) "
-                + "VALUES (?, ?, ?) ON CONFLICT (email) DO NOTHING";
-        ConnectionPool pool = ConnectionPool.getInstance();
-        Connection connection = null;
-        PreparedStatement preparedStatement = null;
-
         try {
-            connection = pool.getConnection();
-            preparedStatement = connection.prepareStatement(query);
-            preparedStatement.setString(1, user.getEmail());
-            preparedStatement.setString(2, user.getFirstName());
-            preparedStatement.setString(3, user.getLastName());
-            return preparedStatement.executeUpdate();
-        } catch (SQLException e) {
-            throw new RuntimeException(e);
-        } finally {
-            try {
-                DBUtil.closePrepareStatement(preparedStatement);
-            } finally {
-                pool.freeConnection(connection);
+            return inTransaction(em -> {
+                em.persist(user);
+                return 1;
+            });
+        } catch (PersistenceException e) {
+            // PostgreSQL reports a duplicate email as a unique constraint violation.
+            for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+                if (cause instanceof ConstraintViolationException violation
+                        && "23505".equals(violation.getSQLState())) {
+                    return 0;
+                }
             }
+            throw e;
         }
     }
 
     public static int update(User user) {
-        String query
-                = "UPDATE email_subscribers SET "
-                + "FIRSTNAME = ?, "
-                + "LASTNAME = ? "
-                + "WHERE EMAIL = ?";
-        ConnectionPool pool = ConnectionPool.getInstance();
-        Connection connection = null;
-        PreparedStatement preparedStatement = null;
-
-        try {
-            connection = pool.getConnection();
-            preparedStatement = connection.prepareStatement(query);
-            preparedStatement.setString(1, user.getEmail());
-            preparedStatement.setString(2, user.getFirstName());
-            preparedStatement.setString(3, user.getLastName());
-            return preparedStatement.executeUpdate();
-        } catch (SQLException e) {
-            throw new RuntimeException(e);
-        } finally {
-            try {
-                DBUtil.closePrepareStatement(preparedStatement);
-            } finally {
-                pool.freeConnection(connection);
-            }
-        }
+        return inTransaction(em -> em.createQuery("""
+                        UPDATE User u SET u.firstName = :firstName, u.lastName = :lastName
+                        WHERE u.email = :email
+                        """)
+                .setParameter("firstName", user.getFirstName())
+                .setParameter("lastName", user.getLastName())
+                .setParameter("email", user.getEmail())
+                .executeUpdate());
     }
 
     public static int delete(User user) {
-        String query
-                = "DELETE FROM email_subscribers "
-                + "WHERE EMAIL = ?";
-        ConnectionPool pool = ConnectionPool.getInstance();
-        Connection connection = null;
-        PreparedStatement preparedStatement = null;
-
-        try {
-            connection = pool.getConnection();
-            preparedStatement = connection.prepareStatement(query);
-            preparedStatement.setString(1, user.getEmail());
-            return preparedStatement.executeUpdate();
-        } catch (SQLException e) {
-            throw new RuntimeException(e);
-        } finally {
-            try {
-                DBUtil.closePrepareStatement(preparedStatement);
-            } finally {
-                pool.freeConnection(connection);
-            }
-        }
+        return inTransaction(em -> em.createQuery("DELETE FROM User u WHERE u.email = :email")
+                .setParameter("email", user.getEmail())
+                .executeUpdate());
     }
 
     public static boolean emailExists(String email) {
-        String query
-                = "SELECT EMAIL FROM email_subscribers "
-                + "WHERE EMAIL = ?";
-        ConnectionPool pool = ConnectionPool.getInstance();
-        Connection connection = null;
-        PreparedStatement preparedStatement = null;
-
-        try {
-            connection = pool.getConnection();
-            preparedStatement = connection.prepareStatement(query);
-            preparedStatement.setString(1, email);
-            ResultSet resultSet = preparedStatement.executeQuery();
-            try {
-                return resultSet.next();
-            } finally {
-                DBUtil.closeResultSet(resultSet);
-            }
-        } catch (SQLException e) {
-            throw new RuntimeException(e);
-        } finally {
-            try {
-                DBUtil.closePrepareStatement(preparedStatement);
-            } finally {
-                pool.freeConnection(connection);
-            }
-        }
+        return selectUser(email) != null;
     }
 
     public static User selectUser(String email) {
-        String query
-                = "SELECT * FROM email_subscribers "
-                + "WHERE EMAIL = ?";
-        ConnectionPool pool = ConnectionPool.getInstance();
-        Connection connection = null;
-        PreparedStatement preparedStatement = null;
+        if (email == null) {
+            return null;
+        }
+        try (EntityManager em = DBUtil.getEmFactory().createEntityManager()) {
+            return em.find(User.class, email);
+        }
+    }
 
-        try {
-            connection = pool.getConnection();
-            preparedStatement = connection.prepareStatement(query);
-            preparedStatement.setString(1, email);
-            ResultSet resultSet = preparedStatement.executeQuery();
+    private static int inTransaction(ToIntFunction<EntityManager> operation) {
+        try (EntityManager em = DBUtil.getEmFactory().createEntityManager()) {
+            EntityTransaction transaction = em.getTransaction();
             try {
-                if (!resultSet.next()) {
-                    return null;
+                transaction.begin();
+                int result = operation.applyAsInt(em);
+                transaction.commit();
+                return result;
+            } catch (RuntimeException e) {
+                if (transaction.isActive()) {
+                    transaction.rollback();
                 }
-                return new User(resultSet.getString("email"),
-                        resultSet.getString("firstname"), resultSet.getString("lastname"));
-            } finally {
-                DBUtil.closeResultSet(resultSet);
-            }
-        } catch (SQLException e) {
-            throw new RuntimeException(e);
-        } finally {
-            try {
-                DBUtil.closePrepareStatement(preparedStatement);
-            } finally {
-                pool.freeConnection(connection);
+                throw e;
             }
         }
     }

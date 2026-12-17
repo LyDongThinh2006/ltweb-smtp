@@ -1,36 +1,29 @@
 package util;
 
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.sql.Statement;
+import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.Persistence;
+import jakarta.servlet.ServletContextEvent;
+import jakarta.servlet.ServletContextListener;
+import jakarta.servlet.annotation.WebListener;
 
-public class DBUtil {
-    public static void closeStatement(Statement statement) {
-        try {
-            if (statement != null) {
-                statement.close();
-            }
-        } catch (SQLException e) {
-            throw new RuntimeException(e);
-        }
+@WebListener
+public class DBUtil implements ServletContextListener {
+    private static EntityManagerFactory emFactory;
+
+    public static EntityManagerFactory getEmFactory() {
+        return emFactory;
     }
-    public static void closePrepareStatement(PreparedStatement preparedStatement) {
-        try {
-            if (preparedStatement != null) {
-                preparedStatement.close();
-            }
-        } catch (SQLException e) {
-            throw new RuntimeException(e);
-        }
+
+    @Override
+    public void contextInitialized(ServletContextEvent event) {
+        emFactory = Persistence.createEntityManagerFactory("emailListPU");
     }
-    public static void closeResultSet(ResultSet resultSet) {
-        try {
-            if (resultSet != null) {
-                resultSet.close();
-            }
-        } catch (SQLException e) {
-            throw new RuntimeException(e);
+
+    @Override
+    public void contextDestroyed(ServletContextEvent event) {
+        if (emFactory != null) {
+            emFactory.close();
+            emFactory = null;
         }
     }
 }

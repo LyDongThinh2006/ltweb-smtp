@@ -6,6 +6,7 @@ services:
     environment:
       DB_HOST: postgres
       DB_PORT: "5432"
+      GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD:-}
       POSTGRES_DB: ${POSTGRES_DB:-sql_connection}
       POSTGRES_USER: ${POSTGRES_USER:-sqlconnection}
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-12345}"
